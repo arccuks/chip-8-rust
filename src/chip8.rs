@@ -16,12 +16,12 @@ const INSTRUCTIONS_PER_FRAME: usize = INSTRUCTIONS_PER_SECOND / FRAMES_PER_SECON
 pub struct Chip8 {
     memory: Memory,
     display: Display,
-    pc: u16,
-    one_16_bit_register: u16,
+    pc: u16, //program counter
+    i: u16, // 16-bit index register
     stack: Stack,
     delay_timer: u8,
     sound_timer: u8,
-    sixteen_8_bit_register: [u8; 16],
+    vr: [u8; 16], // 16 8-bit general-purpose variable registers V0 through VF
     display_dirty: bool,
 }
 
@@ -31,11 +31,11 @@ impl Chip8 {
             memory: Memory::new(),
             display: Display::new(),
             pc: PROGRAM_START_ADDRESS as u16,
-            one_16_bit_register: 0,
+            i: 0,
             stack: Stack::new(),
             delay_timer: 0,
             sound_timer: 0,
-            sixteen_8_bit_register: [0; 16],
+            vr: [0; 16],
             display_dirty: true,
         }
     }
@@ -110,22 +110,27 @@ impl Chip8 {
                 self.stack.push(self.pc)?;
                 self.pc = addr;
             }
+            Instruction::SkipIfEqual { x, value } => {
+                if self.vr[x] == value {
+                    self.pc = self.pc.wrapping_add(2);
+                }
+            }
             Instruction::SetRegister { x, value } => {
-                self.sixteen_8_bit_register[x] = value;
+                self.vr[x] = value;
             }
             Instruction::AddToRegister { x, value } => {
                 // Wraps on overflow; unlike 8XY4, this does NOT set VF.
-                self.sixteen_8_bit_register[x] = self.sixteen_8_bit_register[x].wrapping_add(value);
+                self.vr[x] = self.vr[x].wrapping_add(value);
             }
             Instruction::SetIndex(addr) => {
-                self.one_16_bit_register = addr;
+                self.i = addr;
             }
             Instruction::Draw { x, y, height } => {
                 let sprite: Vec<u8> = (0..height as u16)
-                    .map(|offset| self.memory.read_byte(self.one_16_bit_register.wrapping_add(offset)))
+                    .map(|offset| self.memory.read_byte(self.i.wrapping_add(offset)))
                     .collect();
-                let collision = self.display.draw_sprite(self.sixteen_8_bit_register[x], self.sixteen_8_bit_register[y], &sprite);
-                self.sixteen_8_bit_register[0xF] = collision as u8;
+                let collision = self.display.draw_sprite(self.vr[x], self.vr[y], &sprite);
+                self.vr[0xF] = collision as u8;
                 self.display_dirty = true;
             }
         }
@@ -136,5 +141,53 @@ impl Chip8 {
 impl Default for Chip8 {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Loads `program` (one opcode per entry) at 0x200 and executes `steps` instructions.
+    fn run(program: &[u16], steps: usize) -> Chip8 {
+        let rom: Vec<u8> = program.iter().flat_map(|op| op.to_be_bytes()).collect();
+        let mut chip8 = Chip8::new();
+        chip8.load_rom(&rom).unwrap();
+        for _ in 0..steps {
+            chip8.step().unwrap();
+        }
+        chip8
+    }
+
+    #[test]
+    fn skip_if_equal_skips_when_equal() {
+        let chip8 = run(
+            &[
+                0x6005, // V0 = 5
+                0x3005, // skip next if V0 == 5 -> skips
+                0x6101, // V1 = 1 (skipped)
+                0x6202, // V2 = 2
+            ],
+            3,
+        );
+        assert_eq!(chip8.vr[1], 0, "instruction after 3XNN should be skipped");
+        assert_eq!(chip8.vr[2], 2);
+        assert_eq!(chip8.pc, 0x208);
+    }
+
+    #[test]
+    fn skip_if_equal_does_not_skip_when_not_equal() {
+        let chip8 = run(
+            &[
+                0x6005, // V0 = 5
+                0x3006, // skip next if V0 == 6 -> does not skip
+                0x6101, // V1 = 1
+                0x6202, // V2 = 2
+            ],
+            3,
+        );
+        assert_eq!(chip8.vr[1], 1, "instruction after 3XNN should run");
+        assert_eq!(chip8.vr[2], 0, "only three instructions were executed");
+        assert_eq!(chip8.pc, 0x206);
     }
 }

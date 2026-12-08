@@ -7,6 +7,7 @@ pub enum Instruction {
     Return,                                   // 00EE
     Jump(u16),                                // 1NNN
     Call(u16),                                // 2NNN
+    SkipIfEqual { x: usize, value: u8 },      // 3XNN
     SetRegister { x: usize, value: u8 },      // 6XNN
     AddToRegister { x: usize, value: u8 },    // 7XNN
     SetIndex(u16),                            // ANNN
@@ -28,6 +29,7 @@ pub fn decode(opcode: u16) -> Result<Instruction, String> {
         },
         0x1000 => Instruction::Jump(nnn),
         0x2000 => Instruction::Call(nnn),
+        0x3000 => Instruction::SkipIfEqual { x, value: nn },
         0x6000 => Instruction::SetRegister { x, value: nn },
         0x7000 => Instruction::AddToRegister { x, value: nn },
         0xA000 => Instruction::SetIndex(nnn),
@@ -51,6 +53,7 @@ mod tests {
         assert_eq!(decode(0x00EE), Ok(Instruction::Return));
         assert_eq!(decode(0x1ABC), Ok(Instruction::Jump(0xABC)));
         assert_eq!(decode(0x2ABC), Ok(Instruction::Call(0xABC)));
+        assert_eq!(decode(0x3A12), Ok(Instruction::SkipIfEqual { x: 0xA, value: 0x12 }));
         assert_eq!(decode(0x63FF), Ok(Instruction::SetRegister { x: 3, value: 0xFF }));
         assert_eq!(decode(0x7A01), Ok(Instruction::AddToRegister { x: 0xA, value: 0x01 }));
         assert_eq!(decode(0xA123), Ok(Instruction::SetIndex(0x123)));
