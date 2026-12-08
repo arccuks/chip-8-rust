@@ -16,12 +16,12 @@ const INSTRUCTIONS_PER_FRAME: usize = INSTRUCTIONS_PER_SECOND / FRAMES_PER_SECON
 pub struct Chip8 {
     memory: Memory,
     display: Display,
-    pc: u16, //program counter
-    i: u16, // 16-bit index register
+    program_counter: u16, // pc
+    index_register: u16, // 16-bit index register
     stack: Stack,
     delay_timer: u8,
     sound_timer: u8,
-    vr: [u8; 16], // 16 8-bit general-purpose variable registers V0 through VF
+    variable_register: [u8; 16], // 16 8-bit general-purpose variable registers V0 through VF
     display_dirty: bool,
 }
 
@@ -30,12 +30,12 @@ impl Chip8 {
         Chip8 {
             memory: Memory::new(),
             display: Display::new(),
-            pc: PROGRAM_START_ADDRESS as u16,
-            i: 0,
+            program_counter: PROGRAM_START_ADDRESS as u16,
+            index_register: 0,
             stack: Stack::new(),
             delay_timer: 0,
             sound_timer: 0,
-            vr: [0; 16],
+            variable_register: [0; 16],
             display_dirty: true,
         }
     }
@@ -92,8 +92,8 @@ impl Chip8 {
 
     // Fetch, decode, execute a single instruction.
     fn step(&mut self) -> Result<(), String> {
-        let opcode = self.memory.read_opcode(self.pc);
-        self.pc = self.pc.wrapping_add(2);
+        let opcode = self.memory.read_opcode(self.program_counter);
+        self.program_counter = self.program_counter.wrapping_add(2);
 
         match decode(opcode)? {
             Instruction::ClearScreen => {
@@ -101,36 +101,41 @@ impl Chip8 {
                 self.display_dirty = true;
             }
             Instruction::Return => {
-                self.pc = self.stack.pop()?;
+                self.program_counter = self.stack.pop()?;
             }
             Instruction::Jump(addr) => {
-                self.pc = addr;
+                self.program_counter = addr;
             }
             Instruction::Call(addr) => {
-                self.stack.push(self.pc)?;
-                self.pc = addr;
+                self.stack.push(self.program_counter)?;
+                self.program_counter = addr;
             }
             Instruction::SkipIfEqual { x, value } => {
-                if self.vr[x] == value {
-                    self.pc = self.pc.wrapping_add(2);
+                if self.variable_register[x] == value {
+                    self.program_counter = self.program_counter.wrapping_add(2);
+                }
+            }
+            Instruction::SkipIfNotEqual { x, value } => {
+                if self.variable_register[x] != value {
+                    self.program_counter = self.program_counter.wrapping_add(2);
                 }
             }
             Instruction::SetRegister { x, value } => {
-                self.vr[x] = value;
+                self.variable_register[x] = value;
             }
             Instruction::AddToRegister { x, value } => {
                 // Wraps on overflow; unlike 8XY4, this does NOT set VF.
-                self.vr[x] = self.vr[x].wrapping_add(value);
+                self.variable_register[x] = self.variable_register[x].wrapping_add(value);
             }
             Instruction::SetIndex(addr) => {
-                self.i = addr;
+                self.index_register = addr;
             }
             Instruction::Draw { x, y, height } => {
                 let sprite: Vec<u8> = (0..height as u16)
-                    .map(|offset| self.memory.read_byte(self.i.wrapping_add(offset)))
+                    .map(|offset| self.memory.read_byte(self.index_register.wrapping_add(offset)))
                     .collect();
-                let collision = self.display.draw_sprite(self.vr[x], self.vr[y], &sprite);
-                self.vr[0xF] = collision as u8;
+                let collision = self.display.draw_sprite(self.variable_register[x], self.variable_register[y], &sprite);
+                self.variable_register[0xF] = collision as u8;
                 self.display_dirty = true;
             }
         }
@@ -170,9 +175,9 @@ mod tests {
             ],
             3,
         );
-        assert_eq!(chip8.vr[1], 0, "instruction after 3XNN should be skipped");
-        assert_eq!(chip8.vr[2], 2);
-        assert_eq!(chip8.pc, 0x208);
+        assert_eq!(chip8.variable_register[1], 0, "instruction after 3XNN should be skipped");
+        assert_eq!(chip8.variable_register[2], 2);
+        assert_eq!(chip8.program_counter, 0x208);
     }
 
     #[test]
@@ -186,8 +191,8 @@ mod tests {
             ],
             3,
         );
-        assert_eq!(chip8.vr[1], 1, "instruction after 3XNN should run");
-        assert_eq!(chip8.vr[2], 0, "only three instructions were executed");
-        assert_eq!(chip8.pc, 0x206);
+        assert_eq!(chip8.variable_register[1], 1, "instruction after 3XNN should run");
+        assert_eq!(chip8.variable_register[2], 0, "only three instructions were executed");
+        assert_eq!(chip8.program_counter, 0x206);
     }
 }
