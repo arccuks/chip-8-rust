@@ -1,0 +1,15 @@
+# Build output
+/target/
+
+# rustfmt backups
+**/*.rs.bk
+
+# Debug info (MSVC)
+*.pdb
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
