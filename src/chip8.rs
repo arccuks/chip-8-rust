@@ -1,6 +1,7 @@
 use minifb::{Key, Scale, Window, WindowOptions};
 
 use crate::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, Display};
+use crate::instruction::{Instruction, decode};
 use crate::memory::{Memory, PROGRAM_START_ADDRESS};
 use crate::stack::Stack;
 
@@ -94,32 +95,26 @@ impl Chip8 {
         let opcode = self.memory.read_opcode(self.pc);
         self.pc = self.pc.wrapping_add(2);
 
-        let x = ((opcode & 0x0F00) >> 8) as usize;
-        let y = ((opcode & 0x00F0) >> 4) as usize;
-        let n = (opcode & 0x000F) as u8;
-
-        match opcode & 0xF000 {
-            0x0000 if opcode == 0x00E0 => {
+        match decode(opcode)? {
+            Instruction::ClearScreen => {
                 self.display.clear();
                 self.display_dirty = true;
             }
-            0x0000 if opcode == 0x00EE => {
+            Instruction::Return => {
                 self.pc = self.stack.pop()?;
             }
-            0x2000 => {
+            Instruction::Call(addr) => {
                 self.stack.push(self.pc)?;
-                self.pc = opcode & 0x0FFF;
+                self.pc = addr;
             }
-            0xD000 => {
-                let sprite: Vec<u8> = (0..n as u16)
+            Instruction::Draw { x, y, height } => {
+                let sprite: Vec<u8> = (0..height as u16)
                     .map(|offset| self.memory.read_byte(self.one_16_bit_register.wrapping_add(offset)))
                     .collect();
                 let collision = self.display.draw_sprite(self.sixteen_8_bit_register[x], self.sixteen_8_bit_register[y], &sprite);
                 self.sixteen_8_bit_register[0xF] = collision as u8;
                 self.display_dirty = true;
             }
-            // todo: remaining instructions
-            _ => {}
         }
         Ok(())
     }
