@@ -90,6 +90,9 @@ roms/             Test ROMs
 
 ## References
 
+This emulator was built mainly by following Tobias V. Langhoff's [Guide to making a CHIP-8 emulator](https://tobiasvl.github.io/blog/write-a-chip-8-emulator/). It explains every instruction, and the quirks that differ between CHIP-8 interpreters, without giving away code.
+
+Other references:
+
 - [CHIP-8 on Wikipedia](https://en.wikipedia.org/wiki/CHIP-8)
-- [Guide to making a CHIP-8 emulator](https://tobiasvl.github.io/blog/write-a-chip-8-emulator/) by Tobias V. Langhoff
 - [Cowgod's CHIP-8 technical reference](http://devernay.free.fr/hacks/chip8/C8TECH10.HTM)
