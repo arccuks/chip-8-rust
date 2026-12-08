@@ -1,13 +1,10 @@
 const MEMORY_SIZE: usize = 4096;
 
-//The first CHIP-8 interpreter //(on the COSMAC VIP computer) 
-// was also located in RAM, from address 000 to 1FF
-pub const PROGRAM_START_ADRESS: usize = 0x200; // 512
+pub const PROGRAM_START_ADDRESS: usize = 0x200; // 512
 
 // For some reason, it’s become popular to put it at 050–09F.
 const FONT_START_ADDRESS: usize = 0x50; // 80
 
-//Each font character should be 4 pixels wide by 5 pixels tall.
 const FONT: [u8; 80] = [
     0xF0, 0x90, 0x90, 0x90, 0xF0, // 0
     0x20, 0x60, 0x20, 0x20, 0x70, // 1
@@ -40,11 +37,11 @@ impl Memory {
     }
 
     pub fn load_rom(&mut self, rom: &[u8]) -> Result<(), String> {
-        let max = MEMORY_SIZE - PROGRAM_START_ADRESS;
+        let max = MEMORY_SIZE - PROGRAM_START_ADDRESS;
         if rom.len() > max {
             return Err(format!("ROM too large: {} bytes (max {})", rom.len(), max));
         }
-        self.ram[PROGRAM_START_ADRESS..PROGRAM_START_ADRESS + rom.len()].copy_from_slice(rom);
+        self.ram[PROGRAM_START_ADDRESS..PROGRAM_START_ADDRESS + rom.len()].copy_from_slice(rom);
         Ok(())
     }
 

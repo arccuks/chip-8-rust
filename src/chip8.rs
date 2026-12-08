@@ -1,7 +1,8 @@
 use minifb::{Key, Scale, Window, WindowOptions};
 
 use crate::display::{DISPLAY_HEIGHT, DISPLAY_WIDTH, Display};
-use crate::memory::{Memory, PROGRAM_START_ADRESS};
+use crate::memory::{Memory, PROGRAM_START_ADDRESS};
+use crate::stack::Stack;
 
 // Display and timers tick at 60 Hz.
 const FRAMES_PER_SECOND: usize = 60;
@@ -16,7 +17,7 @@ pub struct Chip8 {
     display: Display,
     pc: u16,
     one_16_bit_register: u16,
-    stack: Vec<u16>,
+    stack: Stack,
     delay_timer: u8,
     sound_timer: u8,
     sixteen_8_bit_register: [u8; 16],
@@ -28,9 +29,9 @@ impl Chip8 {
         Chip8 {
             memory: Memory::new(),
             display: Display::new(),
-            pc: PROGRAM_START_ADRESS as u16,
+            pc: PROGRAM_START_ADDRESS as u16,
             one_16_bit_register: 0,
-            stack: Vec::with_capacity(16),
+            stack: Stack::new(),
             delay_timer: 0,
             sound_timer: 0,
             sixteen_8_bit_register: [0; 16],
@@ -62,7 +63,7 @@ impl Chip8 {
 
         while window.is_open() && !window.is_key_down(Key::Escape) {
             for _ in 0..INSTRUCTIONS_PER_FRAME {
-                self.step();
+                self.step()?;
             }
 
             self.tick_timers();
@@ -89,7 +90,7 @@ impl Chip8 {
     }
 
     // Fetch, decode, execute a single instruction.
-    fn step(&mut self) {
+    fn step(&mut self) -> Result<(), String> {
         let opcode = self.memory.read_opcode(self.pc);
         self.pc = self.pc.wrapping_add(2);
 
@@ -102,6 +103,13 @@ impl Chip8 {
                 self.display.clear();
                 self.display_dirty = true;
             }
+            0x0000 if opcode == 0x00EE => {
+                self.pc = self.stack.pop()?;
+            }
+            0x2000 => {
+                self.stack.push(self.pc)?;
+                self.pc = opcode & 0x0FFF;
+            }
             0xD000 => {
                 let sprite: Vec<u8> = (0..n as u16)
                     .map(|offset| self.memory.read_byte(self.one_16_bit_register.wrapping_add(offset)))
@@ -113,6 +121,7 @@ impl Chip8 {
             // todo: remaining instructions
             _ => {}
         }
+        Ok(())
     }
 }
 
