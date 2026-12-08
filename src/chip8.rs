@@ -13,6 +13,30 @@ const FRAMES_PER_SECOND: usize = 60;
 const INSTRUCTIONS_PER_SECOND: usize = 700;
 const INSTRUCTIONS_PER_FRAME: usize = INSTRUCTIONS_PER_SECOND / FRAMES_PER_SECOND;
 
+// CHIP-8 hex keypad -> PC keyboard, indexed by CHIP-8 key value.
+//   1 2 3 C        1 2 3 4
+//   4 5 6 D   ->   Q W E R
+//   7 8 9 E        A S D F
+//   A 0 B F        Z X C V
+const KEYMAP: [Key; 16] = [
+    Key::X,    // 0
+    Key::Key1, // 1
+    Key::Key2, // 2
+    Key::Key3, // 3
+    Key::Q,    // 4
+    Key::W,    // 5
+    Key::E,    // 6
+    Key::A,    // 7
+    Key::S,    // 8
+    Key::D,    // 9
+    Key::Z,    // A
+    Key::C,    // B
+    Key::Key4, // C
+    Key::R,    // D
+    Key::F,    // E
+    Key::V,    // F
+];
+
 pub struct Chip8 {
     memory: Memory,
     display: Display,
@@ -23,6 +47,8 @@ pub struct Chip8 {
     sound_timer: u8,
     variable_register: [u8; 16], // 16 8-bit general-purpose variable registers V0 through VF
     display_dirty: bool,
+    keys: [bool; 16],          // keypad state this frame
+    previous_keys: [bool; 16], // keypad state last frame, to detect releases for FX0A
 }
 
 impl Chip8 {
@@ -37,6 +63,8 @@ impl Chip8 {
             sound_timer: 0,
             variable_register: [0; 16],
             display_dirty: true,
+            keys: [false; 16],
+            previous_keys: [false; 16],
         }
     }
 
@@ -63,6 +91,12 @@ impl Chip8 {
         let mut buffer = vec![0u32; DISPLAY_WIDTH * DISPLAY_HEIGHT];
 
         while window.is_open() && !window.is_key_down(Key::Escape) {
+            let mut keys = [false; 16];
+            for (key, pc_key) in keys.iter_mut().zip(KEYMAP) {
+                *key = window.is_key_down(pc_key);
+            }
+            self.set_keys(keys);
+
             for _ in 0..INSTRUCTIONS_PER_FRAME {
                 self.step()?;
             }
@@ -82,6 +116,11 @@ impl Chip8 {
         }
 
         Ok(())
+    }
+
+    fn set_keys(&mut self, keys: [bool; 16]) {
+        self.previous_keys = self.keys;
+        self.keys = keys;
     }
 
     fn tick_timers(&mut self) {
@@ -117,6 +156,16 @@ impl Chip8 {
             }
             Instruction::SkipIfNotEqual { x, value } => {
                 if self.variable_register[x] != value {
+                    self.program_counter = self.program_counter.wrapping_add(2);
+                }
+            }
+            Instruction::SkipIfRegistersEqual { x, y } => {
+                if self.variable_register[x] == self.variable_register[y] {
+                    self.program_counter = self.program_counter.wrapping_add(2);
+                }
+            }
+            Instruction::SkipIfRegistersNotEqual { x, y } => {
+                if self.variable_register[x] != self.variable_register[y] {
                     self.program_counter = self.program_counter.wrapping_add(2);
                 }
             }
@@ -172,6 +221,11 @@ impl Chip8 {
             Instruction::SetIndex(addr) => {
                 self.index_register = addr;
             }
+            // Original COSMAC VIP behaviour: NNN + V0. (SUPER-CHIP reads it
+            // as BXNN and adds VX instead.)
+            Instruction::JumpWithOffset(addr) => {
+                self.program_counter = addr.wrapping_add(self.variable_register[0] as u16);
+            }
             Instruction::Random { x, mask } => {
                 // AND with the mask, not a random number in 0..=mask: with mask
                 // 0b1010 the only possible results are 0, 2, 8 and 10.
@@ -184,6 +238,66 @@ impl Chip8 {
                 let collision = self.display.draw_sprite(self.variable_register[x], self.variable_register[y], &sprite);
                 self.variable_register[0xF] = collision as u8;
                 self.display_dirty = true;
+            }
+            Instruction::SkipIfKeyPressed { x } => {
+                if self.keys[(self.variable_register[x] & 0xF) as usize] {
+                    self.program_counter = self.program_counter.wrapping_add(2);
+                }
+            }
+            Instruction::SkipIfKeyNotPressed { x } => {
+                if !self.keys[(self.variable_register[x] & 0xF) as usize] {
+                    self.program_counter = self.program_counter.wrapping_add(2);
+                }
+            }
+            Instruction::GetDelayTimer { x } => {
+                self.variable_register[x] = self.delay_timer;
+            }
+            Instruction::WaitForKey { x } => {
+                // Completes on key RELEASE, like the original hardware. Until
+                // then, rewind PC so this instruction runs again next step.
+                let released = (0..16).find(|&k| self.previous_keys[k] && !self.keys[k]);
+                match released {
+                    Some(key) => {
+                        self.variable_register[x] = key as u8;
+                        // Consume the release so a second FX0A in the same
+                        // frame doesn't see it too.
+                        self.previous_keys[key] = false;
+                    }
+                    None => self.program_counter = self.program_counter.wrapping_sub(2),
+                }
+            }
+            Instruction::SetDelayTimer { x } => {
+                self.delay_timer = self.variable_register[x];
+            }
+            Instruction::SetSoundTimer { x } => {
+                self.sound_timer = self.variable_register[x];
+            }
+            Instruction::AddToIndex { x } => {
+                // VF is not affected (the Amiga interpreter set it on overflow;
+                // almost nothing relies on that).
+                self.index_register = self.index_register.wrapping_add(self.variable_register[x] as u16);
+            }
+            Instruction::SetIndexToFont { x } => {
+                self.index_register = Memory::font_address(self.variable_register[x]);
+            }
+            Instruction::StoreBcd { x } => {
+                let value = self.variable_register[x];
+                let i = self.index_register;
+                self.memory.write_byte(i, value / 100);
+                self.memory.write_byte(i.wrapping_add(1), value / 10 % 10);
+                self.memory.write_byte(i.wrapping_add(2), value % 10);
+            }
+            // FX55/FX65 leave I unchanged (CHIP-48/SUPER-CHIP behaviour, same
+            // family as the shifts). The COSMAC VIP left I = I + X + 1.
+            Instruction::StoreRegisters { x } => {
+                for r in 0..=x {
+                    self.memory.write_byte(self.index_register.wrapping_add(r as u16), self.variable_register[r]);
+                }
+            }
+            Instruction::LoadRegisters { x } => {
+                for r in 0..=x {
+                    self.variable_register[r] = self.memory.read_byte(self.index_register.wrapping_add(r as u16));
+                }
             }
         }
         Ok(())
@@ -202,13 +316,7 @@ mod tests {
 
     // Loads `program` (one opcode per entry) at 0x200 and executes `steps` instructions.
     fn run(program: &[u16], steps: usize) -> Chip8 {
-        let rom: Vec<u8> = program.iter().flat_map(|op| op.to_be_bytes()).collect();
-        let mut chip8 = Chip8::new();
-        chip8.load_rom(&rom).unwrap();
-        for _ in 0..steps {
-            chip8.step().unwrap();
-        }
-        chip8
+        run_on(Chip8::new(), program, steps)
     }
 
     #[test]
@@ -300,6 +408,119 @@ mod tests {
     fn random_with_zero_mask_is_zero() {
         let chip8 = run(&[0x60FF, 0xC000], 2);
         assert_eq!(chip8.variable_register[0], 0);
+    }
+
+    // Runs `steps` instructions of `program`, starting from a prepared machine.
+    fn run_on(mut chip8: Chip8, program: &[u16], steps: usize) -> Chip8 {
+        let rom: Vec<u8> = program.iter().flat_map(|op| op.to_be_bytes()).collect();
+        chip8.load_rom(&rom).unwrap();
+        for _ in 0..steps {
+            chip8.step().unwrap();
+        }
+        chip8
+    }
+
+    fn pressed(key: usize) -> [bool; 16] {
+        let mut keys = [false; 16];
+        keys[key] = true;
+        keys
+    }
+
+    #[test]
+    fn skip_if_registers_equal() {
+        // V0 = 5, V1 = 5, skip if V0 == V1 -> skips
+        assert_eq!(run(&[0x6005, 0x6105, 0x5010], 3).program_counter, 0x208);
+        // V0 = 5, V1 = 6 -> does not skip
+        assert_eq!(run(&[0x6005, 0x6106, 0x5010], 3).program_counter, 0x206);
+    }
+
+    #[test]
+    fn skip_if_registers_not_equal() {
+        assert_eq!(run(&[0x6005, 0x6106, 0x9010], 3).program_counter, 0x208);
+        assert_eq!(run(&[0x6005, 0x6105, 0x9010], 3).program_counter, 0x206);
+    }
+
+    #[test]
+    fn jump_with_offset_adds_v0() {
+        assert_eq!(run(&[0x6010, 0xB300], 2).program_counter, 0x310);
+    }
+
+    #[test]
+    fn timers_round_trip() {
+        // V0 = 42, delay = V0, sound = V0, V1 = delay
+        let chip8 = run(&[0x602A, 0xF015, 0xF018, 0xF107], 4);
+        assert_eq!(chip8.delay_timer, 42);
+        assert_eq!(chip8.sound_timer, 42);
+        assert_eq!(chip8.variable_register[1], 42);
+    }
+
+    #[test]
+    fn add_to_index() {
+        // I = 0x100, V0 = 0x20, I += V0
+        let chip8 = run(&[0xA100, 0x6020, 0xF01E], 3);
+        assert_eq!(chip8.index_register, 0x120);
+        assert_eq!(chip8.variable_register[0xF], 0, "FX1E does not touch VF");
+    }
+
+    #[test]
+    fn set_index_to_font() {
+        // V0 = 0xA, I = font address of 'A'
+        let chip8 = run(&[0x600A, 0xF029], 2);
+        assert_eq!(chip8.index_register, Memory::font_address(0xA));
+    }
+
+    #[test]
+    fn store_bcd() {
+        // V0 = 254, I = 0x300, BCD(V0)
+        let chip8 = run(&[0x60FE, 0xA300, 0xF033], 3);
+        let digits: Vec<u8> = (0..3).map(|o| chip8.memory.read_byte(0x300 + o)).collect();
+        assert_eq!(digits, [2, 5, 4]);
+    }
+
+    #[test]
+    fn store_and_load_registers() {
+        // V0..V2 = 1,2,3, I = 0x300, store V0..=V2, clear V0..V2, load V0..=V1
+        let chip8 = run(
+            &[0x6001, 0x6102, 0x6203, 0xA300, 0xF255, 0x6000, 0x6100, 0x6200, 0xF165],
+            9,
+        );
+        assert_eq!(chip8.memory.read_byte(0x300), 1);
+        assert_eq!(chip8.memory.read_byte(0x302), 3);
+        assert_eq!(chip8.variable_register[..3], [1, 2, 0], "FX65 loads only V0..=VX");
+        assert_eq!(chip8.index_register, 0x300, "I is left unchanged");
+    }
+
+    #[test]
+    fn skip_if_key_pressed() {
+        let mut chip8 = Chip8::new();
+        chip8.set_keys(pressed(5));
+        // V0 = 5, skip if key V0 pressed
+        assert_eq!(run_on(chip8, &[0x6005, 0xE09E], 2).program_counter, 0x206);
+        // key not pressed -> no skip
+        assert_eq!(run(&[0x6005, 0xE09E], 2).program_counter, 0x204);
+    }
+
+    #[test]
+    fn skip_if_key_not_pressed() {
+        let mut chip8 = Chip8::new();
+        chip8.set_keys(pressed(5));
+        assert_eq!(run_on(chip8, &[0x6005, 0xE0A1], 2).program_counter, 0x204);
+        assert_eq!(run(&[0x6005, 0xE0A1], 2).program_counter, 0x206);
+    }
+
+    #[test]
+    fn wait_for_key_blocks_until_release() {
+        let mut chip8 = run(&[0xF30A], 1);
+        assert_eq!(chip8.program_counter, 0x200, "no key: stays on FX0A");
+
+        chip8.set_keys(pressed(7));
+        chip8.step().unwrap();
+        assert_eq!(chip8.program_counter, 0x200, "held, not yet released: still waiting");
+
+        chip8.set_keys([false; 16]);
+        chip8.step().unwrap();
+        assert_eq!(chip8.program_counter, 0x202);
+        assert_eq!(chip8.variable_register[3], 7);
     }
 
     #[test]
