@@ -9,8 +9,17 @@ pub enum Instruction {
     Call(u16),                                // 2NNN
     SkipIfEqual { x: usize, value: u8 },      // 3XNN
     SkipIfNotEqual { x: usize, value: u8 },   // 4XNN
-    SetRegister { x: usize, value: u8 },      // 6XNN
+    SetRegister { x: usize, value: u8 },      // 6XNN    
     AddToRegister { x: usize, value: u8 },    // 7XNN
+    CopyRegister { x: usize, y: usize },      // 8XY0
+    Or { x: usize, y: usize },                // 8XY1
+    And { x: usize, y: usize },               // 8XY2
+    Xor { x: usize, y: usize },               // 8XY3
+    AddRegisters { x: usize, y: usize },      // 8XY4
+    SubtractRegisters { x: usize, y: usize }, // 8XY5
+    ShiftRight { x: usize, y: usize },        // 8XY6
+    SubtractReverse { x: usize, y: usize },   // 8XY7
+    ShiftLeft { x: usize, y: usize },         // 8XYE
     SetIndex(u16),                            // ANNN
     Draw { x: usize, y: usize, height: u8 },  // DXYN
 }
@@ -32,10 +41,23 @@ pub fn decode(opcode: u16) -> Result<Instruction, String> {
         0x2000 => Instruction::Call(nnn),
         0x3000 => Instruction::SkipIfEqual { x, value: nn },
         0x4000 => Instruction::SkipIfNotEqual { x, value: nn },
-        0x6000 => Instruction::SetRegister { x, value: nn },
+        0x6000 => Instruction::SetRegister { x, value: nn },        
         0x7000 => Instruction::AddToRegister { x, value: nn },
+        0x8000 => match n {
+            0x0 => Instruction::CopyRegister { x, y },
+            0x1 => Instruction::Or { x, y },
+            0x2 => Instruction::And { x, y },
+            0x3 => Instruction::Xor { x, y },
+            0x4 => Instruction::AddRegisters { x, y },
+            0x5 => Instruction::SubtractRegisters { x, y },
+            0x6 => Instruction::ShiftRight { x, y },
+            0x7 => Instruction::SubtractReverse { x, y },
+            0xE => Instruction::ShiftLeft { x, y },
+            _ => return Err(unknown(opcode)),
+        },
         0xA000 => Instruction::SetIndex(nnn),
         0xD000 => Instruction::Draw { x, y, height: n },
+        
         _ => return Err(unknown(opcode)),
     };
     Ok(instruction)
@@ -59,6 +81,15 @@ mod tests {
         assert_eq!(decode(0x4A12), Ok(Instruction::SkipIfNotEqual { x: 0xA, value: 0x12 }));    
         assert_eq!(decode(0x63FF), Ok(Instruction::SetRegister { x: 3, value: 0xFF }));
         assert_eq!(decode(0x7A01), Ok(Instruction::AddToRegister { x: 0xA, value: 0x01 }));
+        assert_eq!(decode(0x8AB0), Ok(Instruction::CopyRegister { x: 0xA, y: 0xB }));
+        assert_eq!(decode(0x8AB1), Ok(Instruction::Or { x: 0xA, y: 0xB }));
+        assert_eq!(decode(0x8AB2), Ok(Instruction::And { x: 0xA, y: 0xB }));
+        assert_eq!(decode(0x8AB3), Ok(Instruction::Xor { x: 0xA, y: 0xB }));
+        assert_eq!(decode(0x8AB4), Ok(Instruction::AddRegisters { x: 0xA, y: 0xB }));
+        assert_eq!(decode(0x8AB5), Ok(Instruction::SubtractRegisters { x: 0xA, y: 0xB }));
+        assert_eq!(decode(0x8AB6), Ok(Instruction::ShiftRight { x: 0xA, y: 0xB }));
+        assert_eq!(decode(0x8AB7), Ok(Instruction::SubtractReverse { x: 0xA, y: 0xB }));
+        assert_eq!(decode(0x8ABE), Ok(Instruction::ShiftLeft { x: 0xA, y: 0xB }));
         assert_eq!(decode(0xA123), Ok(Instruction::SetIndex(0x123)));
         assert_eq!(decode(0xD12F), Ok(Instruction::Draw { x: 1, y: 2, height: 0xF }));
     }
@@ -66,5 +97,13 @@ mod tests {
     #[test]
     fn unknown_opcode_is_error() {
         assert!(decode(0x0123).is_err());
+        assert!(decode(0x8A0B).is_err(), "8XYB is not a defined instruction");
+    }
+
+    #[test]
+    fn undefined_8xy_variants_are_errors() {
+        for last in [0x8, 0x9, 0xA, 0xB, 0xC, 0xD, 0xF] {
+            assert!(decode(0x8AB0 | last).is_err(), "8XY{last:X} should be an error");
+        }
     }
 }

@@ -127,6 +127,48 @@ impl Chip8 {
                 // Wraps on overflow; unlike 8XY4, this does NOT set VF.
                 self.variable_register[x] = self.variable_register[x].wrapping_add(value);
             }
+            Instruction::CopyRegister { x, y } => {
+                self.variable_register[x] = self.variable_register[y];
+            }
+            Instruction::Or { x, y } => {
+                self.variable_register[x] |= self.variable_register[y];
+            }
+            Instruction::And { x, y } => {
+                self.variable_register[x] &= self.variable_register[y];
+            }
+            Instruction::Xor { x, y } => {
+                self.variable_register[x] ^= self.variable_register[y];
+            }
+            // For the flag-setting ops below, VF is written AFTER the result, so
+            // when X is F the flag wins over the arithmetic result.
+            Instruction::AddRegisters { x, y } => {
+                let (result, carry) = self.variable_register[x].overflowing_add(self.variable_register[y]);
+                self.variable_register[x] = result;
+                self.variable_register[0xF] = carry as u8;
+            }
+            Instruction::SubtractRegisters { x, y } => {
+                let (result, borrow) = self.variable_register[x].overflowing_sub(self.variable_register[y]);
+                self.variable_register[x] = result;
+                self.variable_register[0xF] = !borrow as u8;
+            }
+            Instruction::SubtractReverse { x, y } => {
+                let (result, borrow) = self.variable_register[y].overflowing_sub(self.variable_register[x]);
+                self.variable_register[x] = result;
+                self.variable_register[0xF] = !borrow as u8;
+            }
+            // Shifts operate on VX in place (CHIP-48/SUPER-CHIP behaviour). The
+            // original COSMAC VIP did VX = VY >> 1 instead; y is kept in the
+            // instruction so that quirk can be added later.
+            Instruction::ShiftRight { x, .. } => {
+                let shifted_out = self.variable_register[x] & 0x01;
+                self.variable_register[x] >>= 1;
+                self.variable_register[0xF] = shifted_out;
+            }
+            Instruction::ShiftLeft { x, .. } => {
+                let shifted_out = self.variable_register[x] >> 7;
+                self.variable_register[x] <<= 1;
+                self.variable_register[0xF] = shifted_out;
+            }
             Instruction::SetIndex(addr) => {
                 self.index_register = addr;
             }
@@ -194,5 +236,53 @@ mod tests {
         assert_eq!(chip8.variable_register[1], 1, "instruction after 3XNN should run");
         assert_eq!(chip8.variable_register[2], 0, "only three instructions were executed");
         assert_eq!(chip8.program_counter, 0x206);
+    }
+
+    // Sets V0 = a, V1 = b, then runs `op` (an 8XY_ opcode with X=0, Y=1).
+    // Returns (V0, VF).
+    fn alu(a: u8, b: u8, op: u16) -> (u8, u8) {
+        let chip8 = run(&[0x6000 | a as u16, 0x6100 | b as u16, op], 3);
+        (chip8.variable_register[0], chip8.variable_register[0xF])
+    }
+
+    #[test]
+    fn bitwise_ops() {
+        assert_eq!(alu(0b1100, 0b1010, 0x8011).0, 0b1110);
+        assert_eq!(alu(0b1100, 0b1010, 0x8012).0, 0b1000);
+        assert_eq!(alu(0b1100, 0b1010, 0x8013).0, 0b0110);
+    }
+
+    #[test]
+    fn add_sets_carry() {
+        assert_eq!(alu(200, 50, 0x8014), (250, 0));
+        assert_eq!(alu(200, 100, 0x8014), (44, 1));
+    }
+
+    #[test]
+    fn subtract_sets_not_borrow() {
+        assert_eq!(alu(50, 20, 0x8015), (30, 1));
+        assert_eq!(alu(20, 20, 0x8015), (0, 1), "equal operands: no borrow");
+        assert_eq!(alu(20, 50, 0x8015), (226, 0));
+    }
+
+    #[test]
+    fn subtract_reverse_sets_not_borrow() {
+        assert_eq!(alu(20, 50, 0x8017), (30, 1));
+        assert_eq!(alu(50, 20, 0x8017), (226, 0));
+    }
+
+    #[test]
+    fn shifts_set_shifted_out_bit() {
+        assert_eq!(alu(0b0000_0011, 0, 0x8016), (0b0000_0001, 1));
+        assert_eq!(alu(0b0000_0010, 0, 0x8016), (0b0000_0001, 0));
+        assert_eq!(alu(0b1000_0001, 0, 0x801E), (0b0000_0010, 1));
+        assert_eq!(alu(0b0100_0000, 0, 0x801E), (0b1000_0000, 0));
+    }
+
+    #[test]
+    fn flag_wins_when_x_is_vf() {
+        // VF = 200, V1 = 100, VF += V1 -> result 44 is overwritten by carry 1.
+        let chip8 = run(&[0x6FC8, 0x6164, 0x8F14], 3);
+        assert_eq!(chip8.variable_register[0xF], 1);
     }
 }
