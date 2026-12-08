@@ -103,9 +103,22 @@ impl Chip8 {
             Instruction::Return => {
                 self.pc = self.stack.pop()?;
             }
+            Instruction::Jump(addr) => {
+                self.pc = addr;
+            }
             Instruction::Call(addr) => {
                 self.stack.push(self.pc)?;
                 self.pc = addr;
+            }
+            Instruction::SetRegister { x, value } => {
+                self.sixteen_8_bit_register[x] = value;
+            }
+            Instruction::AddToRegister { x, value } => {
+                // Wraps on overflow; unlike 8XY4, this does NOT set VF.
+                self.sixteen_8_bit_register[x] = self.sixteen_8_bit_register[x].wrapping_add(value);
+            }
+            Instruction::SetIndex(addr) => {
+                self.one_16_bit_register = addr;
             }
             Instruction::Draw { x, y, height } => {
                 let sprite: Vec<u8> = (0..height as u16)
