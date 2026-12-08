@@ -172,6 +172,11 @@ impl Chip8 {
             Instruction::SetIndex(addr) => {
                 self.index_register = addr;
             }
+            Instruction::Random { x, mask } => {
+                // AND with the mask, not a random number in 0..=mask: with mask
+                // 0b1010 the only possible results are 0, 2, 8 and 10.
+                self.variable_register[x] = rand::random::<u8>() & mask;
+            }
             Instruction::Draw { x, y, height } => {
                 let sprite: Vec<u8> = (0..height as u16)
                     .map(|offset| self.memory.read_byte(self.index_register.wrapping_add(offset)))
@@ -277,6 +282,24 @@ mod tests {
         assert_eq!(alu(0b0000_0010, 0, 0x8016), (0b0000_0001, 0));
         assert_eq!(alu(0b1000_0001, 0, 0x801E), (0b0000_0010, 1));
         assert_eq!(alu(0b0100_0000, 0, 0x801E), (0b1000_0000, 0));
+    }
+
+    #[test]
+    fn random_only_sets_bits_in_mask() {
+        let mut seen = 0u8;
+        for _ in 0..200 {
+            let value = run(&[0xC0A5], 1).variable_register[0];
+            assert_eq!(value & !0xA5, 0, "bits outside the mask must be 0");
+            seen |= value;
+        }
+        // 200 draws: odds of any mask bit never appearing are ~8 * 2^-200.
+        assert_eq!(seen, 0xA5, "every bit in the mask should show up eventually");
+    }
+
+    #[test]
+    fn random_with_zero_mask_is_zero() {
+        let chip8 = run(&[0x60FF, 0xC000], 2);
+        assert_eq!(chip8.variable_register[0], 0);
     }
 
     #[test]

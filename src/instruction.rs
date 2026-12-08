@@ -21,6 +21,7 @@ pub enum Instruction {
     SubtractReverse { x: usize, y: usize },   // 8XY7
     ShiftLeft { x: usize, y: usize },         // 8XYE
     SetIndex(u16),                            // ANNN
+    Random { x: usize, mask: u8 },            // CXNN
     Draw { x: usize, y: usize, height: u8 },  // DXYN
 }
 
@@ -56,6 +57,7 @@ pub fn decode(opcode: u16) -> Result<Instruction, String> {
             _ => return Err(unknown(opcode)),
         },
         0xA000 => Instruction::SetIndex(nnn),
+        0xC000 => Instruction::Random { x, mask: nn },
         0xD000 => Instruction::Draw { x, y, height: n },
         
         _ => return Err(unknown(opcode)),
@@ -91,6 +93,7 @@ mod tests {
         assert_eq!(decode(0x8AB7), Ok(Instruction::SubtractReverse { x: 0xA, y: 0xB }));
         assert_eq!(decode(0x8ABE), Ok(Instruction::ShiftLeft { x: 0xA, y: 0xB }));
         assert_eq!(decode(0xA123), Ok(Instruction::SetIndex(0x123)));
+        assert_eq!(decode(0xCA0F), Ok(Instruction::Random { x: 0xA, mask: 0x0F }));
         assert_eq!(decode(0xD12F), Ok(Instruction::Draw { x: 1, y: 2, height: 0xF }));
     }
 
